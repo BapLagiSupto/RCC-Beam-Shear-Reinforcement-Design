@@ -4,25 +4,15 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 import streamlit as st
 
-# ------------------ NumPy integration compatibility ------------------
-if hasattr(np, "trapezoid"):
-    TRAPZ = np.trapezoid
-elif hasattr(np, "trapz"):
-    TRAPZ = np.trapz
-else:
-    raise RuntimeError("NumPy has neither trapezoid nor trapz. Please update NumPy.")
-
 
 # ===================== HELPERS (UNITS + DESIGN) =====================
 def compute_phiVc(unit_system: str, phi: float, fc: float, bw: float, d: float) -> float:
     """
-    φVc = 2 φ √fc' bw d / 1000
-    Returns:
-      - Imperial: kip
-      - SI: kN
-    NOTE: This is your chosen simplified expression (keep consistent with your PDF work).
+    ACI simplified φVc. Imperial: 2 φ √fc' bw d / 1000 (psi, in -> kip).
+    SI: 0.17 φ √fc' bw d / 1000 (MPa, mm -> kN).
     """
-    return 2.0 * phi * (fc ** 0.5) * bw * d / 1000.0
+    factor = 2.0 if "Imperial" in unit_system else 0.17
+    return factor * phi * (fc ** 0.5) * bw * d / 1000.0
 
 
 def d_to_beam_length(unit_system: str, d: float) -> float:
@@ -185,22 +175,8 @@ def solve_beam(L, E, I, supports, loads):
 
     jump_xs = sorted(events.keys())
 
-    def w_at(x):
-        wt = 0.0
-        for ld in loads:
-            if ld["type"] == "udl":
-                a = float(ld["a"])
-                b = float(ld["b"])
-                if a <= x <= b:
-                    wt += float(ld["w"])
-        return wt
-
     def add_udl_contrib(V_now, x1, x2):
-        if x2 <= x1:
-            return V_now
-        xs_int = np.linspace(x1, x2, 120)
-        ws_int = np.array([w_at(xi) for xi in xs_int], dtype=float)
-        return V_now + TRAPZ(ws_int, xs_int)
+        return V_now + sum(float(ld["w"]) * max(0.0, min(float(ld["b"]), x2) - max(float(ld["a"]), x1)) for ld in loads if ld["type"] == "udl")
 
     eps = max(1e-6, L * 1e-7)
 
@@ -775,6 +751,8 @@ if st.button("Run Analysis"):
     Vc = phiVc / max(phi, 1e-9)
     Vs_req = max(0.0, Vu1 / max(phi, 1e-9) - Vc)
     s_req = compute_spacing(Av, fy, d_eff, Vs_req, smax, smin)
+    if Vs_req > 1e-9 and Av * fy * d_eff / (1000.0 * Vs_req) < smin:
+        st.error("The stirrups would have to be closer than Smin. Use more stirrup area or a larger section.")
 
     st.pyplot(fig_shear_reinf_design(L, unit_system, x1, x2, x3, s_req, smax), use_container_width=True)
 
